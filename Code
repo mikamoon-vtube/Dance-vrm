@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dance With Me — Farewell Games</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--pink:#ff7eb6;--deep:#3a1030;--soft:#ffe3f0;--ink:#2b0f24;--bg:#ffd1e6}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.4 Fredoka,system-ui,sans-serif}
+#stage{position:fixed;inset:0;display:block;width:100%;height:100%}
+header{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px;pointer-events:none}
+header h1{margin:0;font-size:26px;font-weight:700;color:var(--deep)}
+header small{font-size:13px;opacity:.7}
+#bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:10px;background:rgba(255,255,255,.82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:24px;box-shadow:0 8px 30px rgba(90,20,60,.18);max-width:calc(100% - 20px)}
+button,label.btn{font:600 16px Fredoka,system-ui,sans-serif;min-height:44px;padding:0 16px;border:0;border-radius:16px;background:var(--soft);color:var(--deep);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button.main{background:var(--pink);color:#fff}
+button:disabled{opacity:.45}
+button:focus-visible,label.btn:focus-within{outline:3px solid var(--deep);outline-offset:2px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+#cam{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 56px);width:min(28vw,200px);border-radius:16px;border:3px solid #fff;box-shadow:0 6px 20px rgba(90,20,60,.2);transform:scaleX(-1);background:#000;display:none}
+#cam.show{display:block}
+#msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;background:rgba(255,255,255,.9);padding:22px 26px;border-radius:24px;max-width:min(420px,90vw);box-shadow:0 8px 30px rgba(90,20,60,.15)}
+#msg h2{margin:0 0 6px;font-size:22px}
+#msg p{margin:0}
+#msg.hide{display:none}
+#swatches{display:flex;gap:6px;align-items:center}
+#swatches button{width:32px;min-height:32px;height:32px;padding:0;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.1)}
+#status{position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 56px);background:rgba(255,255,255,.9);padding:6px 12px;border-radius:14px;font-size:14px;max-width:60vw;box-shadow:0 4px 14px rgba(90,20,60,.15)}
+#dots{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 56px);width:min(28vw,200px);pointer-events:none;display:none;border-radius:16px}
+#saved{position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 100px);display:none;background:#fff;padding:10px 14px;border-radius:16px;box-shadow:0 6px 20px rgba(90,20,60,.2)}
+#playBtn{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-size:24px;min-height:72px;padding:0 32px;border-radius:36px;background:var(--pink);color:#fff;box-shadow:0 10px 30px rgba(90,20,60,.3);display:none;z-index:5}
+#saved a{color:var(--deep);font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<header><h1>Dance With Me</h1><small>by Farewell Games</small></header>
+<video id="cam" playsinline muted></video>
+<canvas id="dots"></canvas>
+<div id="status">Tracker: not started</div>
+<div id="saved"></div>
+<button id="playBtn">▶ Tap to start dancing</button>
+
+<div id="msg">
+  <h2>Hi! Load your VRoid girl 💖</h2>
+  <p>Tap <b>Load VRM</b> and pick your .vrm file. Then tap <b>Camera</b> to dance live, or <b>Dance video</b> to make her copy a video of you.</p>
+</div>
+
+<div id="bar">
+  <label class="btn main">Load VRM<input id="vrmFile" type="file" accept=".vrm"></label>
+  <button id="camBtn" disabled>Camera</button>
+  <label class="btn" id="vidLabel">Dance video<input id="vidFile" type="file" accept="video/*"></label>
+  <button id="stopBtn" disabled>Stop</button>
+  <button id="recBtn" disabled>Record</button>
+  <label class="btn">Background photo<input id="bgFile" type="file" accept="image/*"></label>
+  <button id="mirBtn" aria-pressed="true">Mirror: on</button>
+  <span id="swatches"></span>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@2.1.0/lib/three-vrm.module.js"
+}}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/kalidokit@1.1.5/dist/kalidokit.umd.js"></script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { FilesetResolver, PoseLandmarker, FaceLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+
+const $ = id => document.getElementById(id);
+const { Pose, Face, Hand, Vector, Utils } = Kalidokit;
+const lerp = Vector.lerp, clamp = Utils.clamp;
+
+/* ---------- scene ---------- */
+const canvas = $('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+camera.position.set(0, 1.2, 3.2);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 1.0, 0);
+controls.enablePan = false;
+controls.update();
+scene.add(new THREE.HemisphereLight(0xffffff, 0xffc4e1, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(1, 2, 2);
+scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(1.2, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .45 }));
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+/* ---------- backgrounds ---------- */
+const colors = ['#ffd1e6', '#d9ccff', '#c8f1ff', '#fff3b8', '#2b1a3a'];
+$('swatches').innerHTML = colors.map(c => `<button style="background:${c}" data-c="${c}" aria-label="Background ${c}"></button>`).join('');
+$('swatches').addEventListener('click', e => {
+  const c = e.target.dataset.c;
+  if (c) { document.body.style.background = c; clearBg(); }
+});
+
+/* ---------- photo background ---------- */
+let bgTex = null;
+function fitBg() {
+  if (!bgTex || !bgTex.image) return;
+  const ca = innerWidth / innerHeight, ia = bgTex.image.width / bgTex.image.height;
+  if (ca > ia) { bgTex.repeat.set(1, ia / ca); bgTex.offset.set(0, (1 - ia / ca) / 2); }
+  else { bgTex.repeat.set(ca / ia, 1); bgTex.offset.set((1 - ca / ia) / 2, 0); }
+}
+function clearBg() {
+  if (bgTex) { bgTex.dispose(); bgTex = null; }
+  scene.background = null;
+  floor.visible = true;
+}
+$('bgFile').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  new THREE.TextureLoader().load(url, tex => {
+    clearBg();
+    tex.colorSpace = THREE.SRGBColorSpace;
+    bgTex = tex;
+    fitBg();
+    scene.background = tex;
+    floor.visible = false;
+    URL.revokeObjectURL(url);
+  });
+  e.target.value = '';
+});
+addEventListener('resize', fitBg);
+
+/* ---------- VRM ---------- */
+let vrm = null, hipsRest = null;
+const loader = new GLTFLoader();
+loader.register(p => new VRMLoaderPlugin(p));
+
+$('vrmFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  say('Loading your character…', 'Just a moment 💕');
+  const url = URL.createObjectURL(f);
+  try {
+    const gltf = await loader.loadAsync(url);
+    const v = gltf.userData.vrm;
+    if (!v) throw new Error('This file is not a VRM.');
+    if (vrm) { scene.remove(vrm.scene); VRMUtils.deepDispose(vrm.scene); }
+    VRMUtils.removeUnnecessaryVertices(gltf.scene);
+    VRMUtils.rotateVRM0(v);
+    v.scene.traverse(o => { o.frustumCulled = false; });
+    scene.add(v.scene);
+    vrm = v;
+    hipsRest = vrm.humanoid.getNormalizedBoneNode('hips').position.clone();
+    relaxArms();
+    $('camBtn').disabled = false;
+    $('recBtn').disabled = false;
+    loadTracker().catch(() => {});
+    say('She’s ready! ✨', 'Tap Camera to dance together, or Dance video.');
+    setTimeout(hideMsg, 2500);
+  } catch (err) {
+    say('Oops, that didn’t load', String(err.message || err));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+function relaxArms() {
+  const h = vrm.humanoid;
+  h.getNormalizedBoneNode('leftUpperArm').rotation.z = 1.2;
+  h.getNormalizedBoneNode('rightUpperArm').rotation.z = -1.2;
+}
