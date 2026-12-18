@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dance With Me — Farewell Games</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--pink:#ff7eb6;--deep:#3a1030;--soft:#ffe3f0;--ink:#2b0f24;--bg:#ffd1e6}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.4 Fredoka,system-ui,sans-serif}
+#stage{position:fixed;inset:0;display:block;width:100%;height:100%}
+header{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px;pointer-events:none}
+header h1{margin:0;font-size:26px;font-weight:700;color:var(--deep)}
+header small{font-size:13px;opacity:.7}
+#bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:10px;background:rgba(255,255,255,.82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:24px;box-shadow:0 8px 30px rgba(90,20,60,.18);max-width:calc(100% - 20px)}
+button,label.btn{font:600 16px Fredoka,system-ui,sans-serif;min-height:44px;padding:0 16px;border:0;border-radius:16px;background:var(--soft);color:var(--deep);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button.main{background:var(--pink);color:#fff}
+button:disabled{opacity:.45}
+button:focus-visible,label.btn:focus-within{outline:3px solid var(--deep);outline-offset:2px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+#cam{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 56px);width:min(28vw,200px);border-radius:16px;border:3px solid #fff;box-shadow:0 6px 20px rgba(90,20,60,.2);transform:scaleX(-1);background:#000;display:none}
+#cam.show{display:block}
+#msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;background:rgba(255,255,255,.9);padding:22px 26px;border-radius:24px;max-width:min(420px,90vw);box-shadow:0 8px 30px rgba(90,20,60,.15)}
+#msg h2{margin:0 0 6px;font-size:22px}
+#msg p{margin:0}
+#msg.hide{display:none}
+#swatches{display:flex;gap:6px;align-items:center}
+#swatches button{width:32px;min-height:32px;height:32px;padding:0;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.1)}
+#saved{position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 56px);display:none;background:#fff;padding:10px 14px;border-radius:16px;box-shadow:0 6px 20px rgba(90,20,60,.2)}
+#saved a{color:var(--deep);font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<header><h1>Dance With Me</h1><small>by Farewell Games</small></header>
+<video id="cam" playsinline muted></video>
+<div id="saved"></div>
+
+<div id="msg">
+  <h2>Hi! Load your VRoid girl 💖</h2>
+  <p>Tap <b>Load VRM</b> and pick your .vrm file. Then tap <b>Camera</b> to dance live, or <b>Dance video</b> to make her copy a video of you.</p>
+</div>
+
+<div id="bar">
+  <label class="btn main">Load VRM<input id="vrmFile" type="file" accept=".vrm"></label>
+  <button id="camBtn" disabled>Camera</button>
+  <label class="btn" id="vidLabel">Dance video<input id="vidFile" type="file" accept="video/*"></label>
+  <button id="stopBtn" disabled>Stop</button>
+  <button id="recBtn" disabled>Record</button>
+  <button id="mirBtn" aria-pressed="true">Mirror: on</button>
+  <span id="swatches"></span>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@2.1.0/lib/three-vrm.module.js"
+}}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1635989137/holistic.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/kalidokit@1.1.5/dist/kalidokit.umd.js"></script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+
+const $ = id => document.getElementById(id);
+const { Pose, Face, Hand, Vector, Utils } = Kalidokit;
+const lerp = Vector.lerp, clamp = Utils.clamp;
+
+/* ---------- scene ---------- */
+const canvas = $('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+camera.position.set(0, 1.2, 3.2);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 1.0, 0);
+controls.enablePan = false;
+controls.update();
+scene.add(new THREE.HemisphereLight(0xffffff, 0xffc4e1, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(1, 2, 2);
+scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(1.2, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .45 }));
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+/* ---------- backgrounds ---------- */
+const colors = ['#ffd1e6', '#d9ccff', '#c8f1ff', '#fff3b8', '#2b1a3a'];
+$('swatches').innerHTML = colors.map(c => `<button style="background:${c}" data-c="${c}" aria-label="Background ${c}"></button>`).join('');
+$('swatches').addEventListener('click', e => {
+  const c = e.target.dataset.c;
+  if (c) document.body.style.background = c;
+});
+
+/* ---------- VRM ---------- */
+let vrm = null, hipsRest = null;
+const loader = new GLTFLoader();
+loader.register(p => new VRMLoaderPlugin(p));
+
+$('vrmFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  say('Loading your character…', 'Just a moment 💕');
+  const url = URL.createObjectURL(f);
+  try {
+    const gltf = await loader.loadAsync(url);
+    const v = gltf.userData.vrm;
+    if (!v) throw new Error('This file is not a VRM.');
+    if (vrm) { scene.remove(vrm.scene); VRMUtils.deepDispose(vrm.scene); }
+    VRMUtils.removeUnnecessaryVertices(gltf.scene);
+    VRMUtils.rotateVRM0(v);
+    v.scene.traverse(o => { o.frustumCulled = false; });
+    scene.add(v.scene);
+    vrm = v;
+    hipsRest = vrm.humanoid.getNormalizedBoneNode('hips').position.clone();
+    relaxArms();
+    $('camBtn').disabled = false;
+    $('recBtn').disabled = false;
+    say('She’s ready! ✨', 'Tap Camera to dance together, or Dance video.');
+    setTimeout(hideMsg, 2500);
+  } catch (err) {
+    say('Oops, that didn’t load', String(err.message || err));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+function relaxArms() {
+  const h = vrm.humanoid;
+  h.getNormalizedBoneNode('leftUpperArm').rotation.z = 1.2;
+  h.getNormalizedBoneNode('rightUpperArm').rotation.z = -1.2;
+}
+
+/* ---------- rig helpers ---------- */
+// Kalidokit gives VRM0-style rotations; three-vrm's normalized bones face the other way, so flip x and z.
+// Mirror mode also swaps left/right so she moves like your reflection.
+let mirror = true;
+const euler = new THREE.Euler(), quat = new THREE.Quaternion();
+function bone(name) {
+  if (mirror) name = name.startsWith('left') ? 'right' + name.slice(4) : name.startsWith('right') ? 'left' + name.slice(5) : name;
+  return vrm.humanoid.getNormalizedBoneNode(name);
+}
+function rigRot(name, r, damp = 1, amt = 0.3) {
+  if (!r) return;
+  const b = bone(name);
+  if (!b) return;
+  let x = -r.x * damp, y = r.y * damp, z = -r.z * damp;
+  if (mirror) { y = -y; z = -z; }
+  euler.set(x, y, z, r.rotationOrder || 'XYZ');
+  quat.setFromEuler(euler);
+  b.quaternion.slerp(quat, amt);
+}
+
+/* ---------- tracking ---------- */
+const video = $('cam');
+let source = null, running = false, busy = false, stream = null, oldLookTarget = new THREE.Euler();
+
+const holistic = new Holistic({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1635989137/${f}`
+});
+holistic.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7, refineFaceLandmarks: true });
+holistic.onResults(onResults);
+
+function onResults(res) {
+  if (!vrm) return;
+  const face = res.faceLandmarks;
+  const pose2 = res.poseLandmarks;
+  const pose3 = res.ea || res.za || res.poseWorldLandmarks;
+  // MediaPipe's hands are labelled from the camera's view, so they swap.
+  const leftHandLm = res.rightHandLandmarks;
+  const rightHandLm = res.leftHandLandmarks;
+
+  if (face) {
+    const f = Face.solve(face, { runtime: 'mediapipe', video });
+    if (f) rigFace(f);
+  }
+  let p = null;
+  if (pose2 && pose3) {
+    p = Pose.solve(pose3, pose2, { runtime: 'mediapipe', video });
+    if (p) rigPose(p);
+  }
+  if (leftHandLm && p) {
+    const h = Hand.solve(leftHandLm, 'Left');
+    if (h) rigHand(h, 'Left', p.LeftHand);
+  }
+  if (rightHandLm && p) {
+    const h = Hand.solve(rightHandLm, 'Right');
+    if (h) rigHand(h, 'Right', p.RightHand);
+  }
+}
+
+function rigPose(p) {
+  rigRot('hips', p.Hips.rotation, 0.7);
+  const hb = vrm.humanoid.getNormalizedBoneNode('hips');
+  const px = (mirror ? 1 : -1) * -p.Hips.position.x;
+  const target = new THREE.Vector3(
+    hipsRest.x + clamp(px, -1, 1),
+    hipsRest.y + clamp(p.Hips.position.y, -0.5, 0.5),
+    hipsRest.z + clamp(p.Hips.position.z, -1, 1) * 0.5);
+  hb.position.lerp(target, 0.07);
+  rigRot('chest', p.Spine, 0.25, 0.3);
+  rigRot('spine', p.Spine, 0.45, 0.3);
+  for (const s of ['Left', 'Right']) {
+    const l = s.toLowerCase();
+    rigRot(l + 'UpperArm', p[s + 'UpperArm'], 1, 0.3);
+    rigRot(l + 'LowerArm', p[s + 'LowerArm'], 1, 0.3);
+    rigRot(l + 'UpperLeg', p[s + 'UpperLeg'], 1, 0.3);
+    rigRot(l + 'LowerLeg', p[s + 'LowerLeg'], 1, 0.3);
+  }
+}
+
+const fingerMap = {
+  ThumbProximal: 'ThumbMetacarpal', ThumbIntermediate: 'ThumbProximal', ThumbDistal: 'ThumbDistal'
+};
+const fingers = ['Ring', 'Index', 'Middle', 'Little'].flatMap(n => ['Proximal', 'Intermediate', 'Distal'].map(j => n + j))
+  .concat(['ThumbProximal', 'ThumbIntermediate', 'ThumbDistal']);
+
+function rigHand(h, side, poseHand) {
+  const l = side.toLowerCase();
+  rigRot(l + 'Hand', { z: poseHand.z, y: h[side + 'Wrist'].y, x: h[side + 'Wrist'].x });
+  for (const f of fingers) rigRot(l + (fingerMap[f] || f), h[side + f]);
+}
+
+function rigFace(f) {
+  rigRot('neck', f.head, 0.7);
+  const em = vrm.expressionManager;
+  if (em) {
+    const g = n => em.getValue(n) || 0;
+    // eyes (blink)
+    f.eye.l = lerp(clamp(1 - f.eye.l, 0, 1), g('blink'), 0.5);
+    f.eye.r = lerp(clamp(1 - f.eye.r, 0, 1), g('blink'), 0.5);
+    const st = Face.stabilizeBlink(f.eye, f.head.y);
+    em.setValue('blink', st.l);
+    // mouth
+    em.setValue('ih', lerp(f.mouth.shape.I, g('ih'), 0.5));
+    em.setValue('aa', lerp(f.mouth.shape.A, g('aa'), 0.5));
+    em.setValue('ee', lerp(f.mouth.shape.E, g('ee'), 0.5));
+    em.setValue('oh', lerp(f.mouth.shape.O, g('oh'), 0.5));
+    em.setValue('ou', lerp(f.mouth.shape.U, g('ou'), 0.5));
+  }
+  // pupils
+  if (vrm.lookAt && f.pupil) {
+    const t = new THREE.Euler(lerp(oldLookTarget.x, f.pupil.y, 0.4), lerp(oldLookTarget.y, f.pupil.x, 0.4), 0, 'XYZ');
+    oldLookTarget.copy(t);
+    try {
+      vrm.lookAt.yaw = clamp(t.y, -1, 1) * 25 * (mirror ? -1 : 1);
+      vrm.lookAt.pitch = clamp(t.x, -1, 1) * 15;
+    } catch {}
+  }
+}
+
+/* ---------- sources ---------- */
+$('camBtn').addEventListener('click', async () => {
+  stopSource();
+  try {
+    say('Starting camera…', 'Allow camera access, then step back so your whole body shows 💃');
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+    video.srcObject = stream;
+    video.muted = true;
+    video.style.transform = 'scaleX(-1)';
+    await video.play();
+    startSource('camera');
+    say('Loading dance magic…', 'The first time takes a little while.');
+  } catch (err) {
+    say('Camera didn’t start', 'Open this page in Safari (not inside another app) and allow the camera. ' + (err.message || ''));
+  }
+});
+
+$('vidFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (!vrm) { say('Load your VRM first', 'Then pick the dance video.'); return; }
+  stopSource();
+  video.srcObject = null;
+  video.src = URL.createObjectURL(f);
+  video.loop = true;
+  video.muted = false;
+  video.style.transform = 'none';
+  try { await video.play(); } catch { video.muted = true; await video.play(); }
+  startSource('video');
+  say('Loading dance magic…', 'She’ll start copying the video in a moment.');
+  e.target.value = '';
+});
+
+let firstResult = false;
+function startSource(kind) {
+  source = kind;
+  running = true;
+  firstResult = false;
+  video.classList.add('show');
+  $('stopBtn').disabled = false;
+}
+function stopSource() {
+  running = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  video.pause();
+  video.classList.remove('show');
+  $('stopBtn').disabled = true;
+}
+$('stopBtn').addEventListener('click', () => { stopSource(); if (vrm) relaxArms(); });
+
+$('mirBtn').addEventListener('click', e => {
+  mirror = !mirror;
+  e.target.textContent = 'Mirror: ' + (mirror ? 'on' : 'off');
+  e.target.setAttribute('aria-pressed', mirror);
+});
+
+/* ---------- recording ---------- */
+let rec = null, chunks = [];
+$('recBtn').addEventListener('click', () => {
+  if (rec) { rec.stop(); return; }
+  if (!window.MediaRecorder) { say('Recording isn’t supported here', 'Try the iPad screen recorder instead.'); return; }
+  const s = canvas.captureStream(30);
+  if (source === 'video' && video.captureStream) {
+    try { video.captureStream().getAudioTracks().forEach(t => s.addTrack(t)); } catch {}
+  }
+  const type = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  rec = new MediaRecorder(s, type ? { mimeType: type } : undefined);
+  chunks = [];
+  rec.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
+  rec.onstop = () => {
+    const blob = new Blob(chunks, { type: rec.mimeType || 'video/mp4' });
+    const ext = (rec.mimeType || '').includes('mp4') ? 'mp4' : 'webm';
+    const url = URL.createObjectURL(blob);
+    $('saved').innerHTML = `<a href="${url}" download="my-dance.${ext}">Save my dance 🎬</a>`;
+    $('saved').style.display = 'block';
+    rec = null;
+    $('recBtn').textContent = 'Record';
+  };
+  rec.start();
+  $('recBtn').textContent = '● Stop recording';
+});
+
+/* ---------- messages ---------- */
+function say(t, p) { $('msg').innerHTML = `<h2>${t}</h2><p>${p}</p>`; $('msg').classList.remove('hide'); }
+function hideMsg() { $('msg').classList.add('hide'); }
+
+/* ---------- loop ---------- */
+const clock = new THREE.Clock();
+async function track() {
+  if (!running || busy || video.readyState < 2) return;
+  busy = true;
+  try {
+    await holistic.send({ image: video });
+    if (!firstResult) { firstResult = true; hideMsg(); }
+  } catch (err) {
+    console.error(err);
+  }
+  busy = false;
+}
+function loop() {
+  requestAnimationFrame(loop);
+  track();
+  const dt = clock.getDelta();
+  if (vrm) vrm.update(dt);
+  renderer.render(scene, camera);
+}
+loop();
+</script>
+</body>
+</html>
